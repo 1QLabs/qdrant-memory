@@ -1,0 +1,52 @@
+#!/bin/bash
+#
+# Qdrant MCP Server Session Wrapper
+#
+# This wrapper provides per-directory persistent memory for Claude Code.
+# It automatically creates isolated Qdrant databases based on the current
+# working directory, allowing different projects to have separate memories
+# while using a single global MCP server configuration.
+#
+# Features:
+# - Per-directory persistent storage
+# - Automatic stale lock cleanup
+# - Global MCP availability
+# - Isolated project memories
+#
+
+
+# Create a safe directory name from the current working directory
+# This converts paths like /home/user/Documents/MCP to Documents-MCP
+SAFE_DIR=$(echo "$PWD" | sed 's|^/home/[^/]*/||' | tr '/' '-')
+
+# Base path for all session databases
+DB_PATH="${HOME}/.qdrant/sessions/${SAFE_DIR}"
+
+# Create the database directory if it doesn't exist
+mkdir -p "$DB_PATH"
+
+# Clean up stale lock files
+# Lock files can become stale if:
+# - Claude Code crashes
+# - The process is killed
+# - System shuts down unexpectedly
+#
+# We check if any process has the lock file open using lsof.
+# If no process is using it, it's safe to remove.
+LOCK_FILE="$DB_PATH/.lock"
+if [ -f "$LOCK_FILE" ]; then
+    # Check if any process has the lock file open
+    if ! lsof "$LOCK_FILE" >/dev/null 2>&1; then
+        # No process using it - safe to remove stale lock
+        rm -f "$LOCK_FILE" 2>/dev/null
+    fi
+fi
+
+# Set environment variables for Qdrant
+export QDRANT_LOCAL_PATH="$DB_PATH"
+export COLLECTION_NAME="${COLLECTION_NAME:-qdrant-memory}"
+export EMBEDDING_MODEL="${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}"
+
+# Launch the actual MCP server
+# exec replaces this script with the server process
+exec uvx mcp-server-qdrant "$@"
